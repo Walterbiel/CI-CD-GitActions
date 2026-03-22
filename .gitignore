@@ -1,0 +1,95 @@
+# =============================================================================
+# .GITIGNORE — Arquivos e pastas ignorados pelo Git
+# =============================================================================
+# O .gitignore diz ao Git quais arquivos NÃO devem ser versionados.
+# Motivos para ignorar um arquivo:
+#   - Gerado automaticamente (não faz sentido versionar)
+#   - Contém dados sensíveis (senhas, chaves, tokens)
+#   - Específico da máquina local (não funciona em outro ambiente)
+#   - Muito grande (binários, artefatos de build)
+# =============================================================================
+
+# =============================================================================
+# PYTHON
+# =============================================================================
+
+# Bytecode compilado — gerado automaticamente pelo Python
+# Não tem sentido versionar pois é gerado a partir dos .py
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+
+# Distribuições e builds
+dist/
+build/
+*.egg-info/
+*.egg
+MANIFEST
+
+# Ambientes virtuais — específicos da máquina local
+.venv/
+venv/
+env/
+ENV/
+.env/
+
+# =============================================================================
+# TESTES E COBERTURA
+# =============================================================================
+
+# Relatórios gerados pelo pytest e pytest-cov
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+reports/
+
+# =============================================================================
+# VARIÁVEIS DE AMBIENTE
+# =============================================================================
+
+# NUNCA versionar arquivos .env — contêm senhas e chaves secretas!
+.env
+.env.local
+.env.staging
+.env.production
+*.env
+
+# =============================================================================
+# IDEs E EDITORES
+# =============================================================================
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+
+# Jupyter Notebooks (checkpoints)
+.ipynb_checkpoints/
+
+# =============================================================================
+# SISTEMA OPERACIONAL
+# =============================================================================
+
+# macOS
+.DS_Store
+.AppleDouble
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Linux
+*~
+
+# =============================================================================
+# LOGS
+# =============================================================================
+
+*.log
+logs/

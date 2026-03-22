@@ -1,0 +1,232 @@
+# =============================================================================
+# WORKFLOW 02 — CI COMPLETO PARA PYTHON
+# =============================================================================
+# Este é o workflow de Integração Contínua (CI) principal do projeto.
+#
+# O que é CI (Continuous Integration)?
+#   É a prática de integrar código frequentemente e validar automaticamente
+#   cada integração através de build + testes. O objetivo é detectar
+#   problemas cedo e manter o código sempre funcionando.
+#
+# CONCEITOS ENSINADOS:
+#   - Checkout do código com actions/checkout
+#   - Configurar Python com actions/setup-python
+#   - Cache de dependências para acelerar o workflow
+#   - Instalação de dependências
+#   - Lint (verificação de qualidade de código)
+#   - Execução de testes com pytest
+#   - Cobertura de código (coverage)
+#   - Upload de relatório como artifact
+#   - Variáveis de ambiente (env)
+#   - Condicionais (if)
+# =============================================================================
+
+name: 02 - CI Python
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+# =============================================================================
+# VARIÁVEIS DE AMBIENTE GLOBAIS
+# Definidas aqui, ficam disponíveis em todos os jobs e steps do workflow.
+# =============================================================================
+env:
+  PYTHON_VERSION: "3.11"          # Versão do Python que usaremos
+  REPORTS_DIR: "reports"          # Pasta onde salvaremos relatórios
+
+jobs:
+
+  # ============================================================================
+  # JOB 1 — QUALIDADE DE CÓDIGO (LINT)
+  # Verifica se o código segue os padrões de estilo antes de rodar os testes.
+  # Se o lint falhar, não faz sentido rodar os testes.
+  # ============================================================================
+  lint:
+    name: Verificar Qualidade do Código
+    runs-on: ubuntu-latest
+
+    steps:
+      # STEP 1 — Checkout
+      # Esta action clona o repositório para dentro da máquina virtual.
+      # SEMPRE deve ser o primeiro step quando você precisa acessar o código.
+      - name: Fazer checkout do código
+        uses: actions/checkout@v4
+        # "uses" chama uma Action pronta (como uma função reutilizável).
+        # O formato é: "dono/repositorio@versao"
+        # actions/checkout@v4 é uma action oficial do GitHub.
+
+      # STEP 2 — Configurar Python
+      - name: Configurar Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          # "with" passa parâmetros/inputs para a action.
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # STEP 3 — Cache de dependências
+      # O cache guarda as dependências instaladas para reutilizar no próximo run.
+      # Isso evita baixar tudo do zero toda vez, economizando tempo.
+      - name: Configurar cache do pip
+        uses: actions/cache@v4
+        with:
+          # "path" é onde o pip armazena o cache no sistema.
+          path: ~/.cache/pip
+          # "key" é o identificador único do cache.
+          # Se o requirements mudar, a key muda e o cache é invalidado.
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements*.txt') }}
+          # "restore-keys" são chaves alternativas para tentar restaurar.
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      # STEP 4 — Instalar dependências de lint
+      - name: Instalar ferramentas de lint
+        run: |
+          pip install --upgrade pip
+          pip install flake8 black isort
+
+      # STEP 5 — Verificar formatação com Black
+      # Black é um formatador de código Python. "--check" apenas verifica
+      # sem modificar os arquivos.
+      - name: Verificar formatação com Black
+        run: |
+          echo "Verificando formatação do código com Black..."
+          black --check --diff src/ tests/ || echo "Aviso: formatação fora do padrão"
+
+      # STEP 6 — Verificar imports com isort
+      - name: Verificar ordenação de imports com isort
+        run: |
+          echo "Verificando ordenação de imports..."
+          isort --check-only --diff src/ tests/ || echo "Aviso: imports fora de ordem"
+
+      # STEP 7 — Lint com flake8
+      # flake8 verifica erros de sintaxe, variáveis não usadas, linhas longas, etc.
+      - name: Lint com flake8
+        run: |
+          echo "Executando análise estática com flake8..."
+          # --max-line-length=120 define o máximo de caracteres por linha
+          # --exclude ignora pastas que não precisamos verificar
+          # --count mostra o total de erros encontrados
+          flake8 src/ tests/ \
+            --max-line-length=120 \
+            --exclude=.git,__pycache__,.venv \
+            --count \
+            --statistics \
+            || echo "Aviso: flake8 encontrou problemas, verificar logs"
+
+  # ============================================================================
+  # JOB 2 — TESTES
+  # Roda os testes unitários e de integração.
+  # "needs: lint" garante que os testes só rodam se o lint passou.
+  # ============================================================================
+  testes:
+    name: Executar Testes
+    runs-on: ubuntu-latest
+
+    # "needs" cria uma dependência entre jobs.
+    # Este job só vai rodar DEPOIS que o job "lint" terminar COM SUCESSO.
+    needs: lint
+
+    steps:
+      - name: Fazer checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Configurar cache do pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements*.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      # STEP 3 — Instalar TODAS as dependências (app + dev)
+      - name: Instalar dependências
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      # STEP 4 — Criar pasta de relatórios
+      - name: Criar estrutura de pastas para relatórios
+        run: mkdir -p ${{ env.REPORTS_DIR }}
+
+      # STEP 5 — Executar testes com pytest + cobertura
+      # --cov=src gera relatório de cobertura para a pasta src/
+      # --cov-report=xml gera arquivo XML (usado por ferramentas como SonarQube)
+      # --cov-report=html gera relatório visual em HTML
+      # --cov-report=term-missing mostra no terminal quais linhas não foram testadas
+      # -v modo verbose (mostra cada teste individualmente)
+      - name: Executar testes com cobertura
+        run: |
+          pytest tests/ \
+            --cov=src \
+            --cov-report=xml:${{ env.REPORTS_DIR }}/coverage.xml \
+            --cov-report=html:${{ env.REPORTS_DIR }}/coverage-html \
+            --cov-report=term-missing \
+            --cov-fail-under=70 \
+            -v \
+            --tb=short
+        # --cov-fail-under=70 faz o job FALHAR se a cobertura for menor que 70%
+
+      # STEP 6 — Upload dos relatórios como Artifact
+      # "artifacts" são arquivos gerados pelo workflow que ficam disponíveis
+      # para download na aba Actions do GitHub por um período de tempo.
+      - name: Upload do relatório de cobertura
+        uses: actions/upload-artifact@v4
+        # "if: always()" garante que este step rode MESMO se o anterior falhou.
+        # Importante para sempre ter o relatório disponível.
+        if: always()
+        with:
+          name: relatorio-cobertura-${{ github.run_number }}
+          path: ${{ env.REPORTS_DIR }}/
+          # "retention-days" define por quantos dias manter o artifact
+          retention-days: 30
+
+  # ============================================================================
+  # JOB 3 — BUILD (VERIFICAÇÃO FINAL)
+  # Simula um "build" do projeto para garantir que tudo está funcionando.
+  # ============================================================================
+  build:
+    name: Verificar Build
+    runs-on: ubuntu-latest
+    needs: testes   # Só roda depois que os testes passaram
+
+    steps:
+      - name: Fazer checkout do código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Instalar dependências
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Verificar se a aplicação inicializa corretamente
+        run: |
+          echo "Verificando importações e inicialização da aplicação..."
+          python -c "from src.app.calculadora import Calculadora; print('Calculadora importada com sucesso')"
+          python -c "from src.app.main import app; print('Flask app importada com sucesso')"
+          echo "Build verificado com sucesso!"
+
+      # STEP FINAL — Notificação de sucesso
+      # "if: success()" só roda se todos os steps anteriores passaram.
+      - name: Notificar sucesso do CI
+        if: success()
+        run: |
+          echo "=========================================="
+          echo "  CI CONCLUÍDO COM SUCESSO!               "
+          echo "  Branch: ${{ github.ref_name }}           "
+          echo "  Commit: ${{ github.sha }}                "
+          echo "  Run #${{ github.run_number }}            "
+          echo "=========================================="

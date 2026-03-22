@@ -1,0 +1,211 @@
+# =============================================================================
+# WORKFLOW 06 — WORKFLOW AGENDADO (CRON)
+# =============================================================================
+# Este workflow mostra como executar tarefas automaticamente em horários
+# predefinidos, usando a sintaxe Cron do Unix.
+#
+# Casos de uso comuns:
+#   - Relatórios diários/semanais
+#   - Limpeza de dados temporários
+#   - Backup de banco de dados
+#   - Sincronização de dados externos
+#   - Health checks periódicos
+#   - Geração de relatórios de métricas
+#   - Envio de notificações programadas
+#
+# CONCEITOS ENSINADOS:
+#   - Trigger "schedule" com cron
+#   - Sintaxe Cron explicada
+#   - Múltiplos horários de agendamento
+#   - Combinação com outros triggers
+# =============================================================================
+
+name: 06 - Tarefas Agendadas
+
+on:
+  # =============================================================================
+  # SCHEDULE — Agenda a execução usando sintaxe Cron.
+  #
+  # SINTAXE CRON:
+  #
+  #  ┌──────── Minuto (0-59)
+  #  │  ┌───── Hora (0-23) — baseado em UTC
+  #  │  │  ┌── Dia do mês (1-31)
+  #  │  │  │  ┌─ Mês (1-12)
+  #  │  │  │  │  ┌ Dia da semana (0-7, onde 0 e 7 = Domingo)
+  #  │  │  │  │  │
+  #  *  *  *  *  *
+  #
+  # EXEMPLOS:
+  #   "0 0 * * *"    = Todo dia à meia-noite UTC
+  #   "0 9 * * 1-5"  = Dias úteis às 9h UTC (6h de Brasília)
+  #   "0 */6 * * *"  = A cada 6 horas
+  #   "0 0 * * 0"    = Todo domingo à meia-noite
+  #   "0 0 1 * *"    = No primeiro dia de cada mês
+  #   "*/15 * * * *" = A cada 15 minutos (mínimo do GitHub é 5 minutos)
+  #
+  # ATENÇÃO: O GitHub usa UTC. Para Brasília (BRT = UTC-3):
+  #   9h Brasília = 12h UTC
+  #   18h Brasília = 21h UTC
+  # =============================================================================
+  schedule:
+    # Relatório diário de qualidade — todos os dias às 6h da manhã (Brasília)
+    - cron: "0 9 * * *"        # 9h UTC = 6h BRT (horário de Brasília)
+
+    # Relatório semanal — toda segunda-feira às 8h Brasília
+    - cron: "0 11 * * 1"       # 11h UTC = 8h BRT, apenas segunda (1)
+
+    # Limpeza mensal — primeiro dia de cada mês
+    - cron: "0 0 1 * *"        # Meia-noite UTC do dia 1 de cada mês
+
+  # Permite rodar manualmente para testar
+  workflow_dispatch:
+
+jobs:
+
+  # ============================================================================
+  # JOB 1 — RELATÓRIO DIÁRIO DE QUALIDADE
+  # ============================================================================
+  relatorio-diario:
+    name: Relatório Diário de Qualidade
+    runs-on: ubuntu-latest
+
+    # "if" condicional: só roda nas execuções agendadas do cron diário
+    # ou quando disparado manualmente.
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Gerar relatório de testes
+        run: |
+          echo "=============================================="
+          echo "  RELATÓRIO DIÁRIO — $(date '+%d/%m/%Y %H:%M')"
+          echo "=============================================="
+          echo ""
+          pytest tests/ \
+            --cov=src \
+            --cov-report=term-missing \
+            -v \
+            --tb=short
+          echo ""
+          echo "Relatório gerado com sucesso!"
+
+      - name: Gerar relatório de qualidade de código
+        run: |
+          pip install flake8
+          echo ""
+          echo "=== ANÁLISE DE QUALIDADE ==="
+          flake8 src/ --max-line-length=120 --statistics --count || true
+
+      - name: Salvar relatório como artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-diario-${{ github.run_number }}
+          path: |
+            reports/
+          retention-days: 90    # Mantém por 90 dias
+
+  # ============================================================================
+  # JOB 2 — LIMPEZA PERIÓDICA
+  # ============================================================================
+  limpeza:
+    name: Limpeza de Arquivos Temporários
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Executar limpeza
+        run: |
+          echo "Iniciando limpeza agendada..."
+          echo "Data: $(date '+%d/%m/%Y %H:%M UTC')"
+          echo ""
+
+          # Em um projeto real, aqui você limparia:
+          # - Arquivos de log antigos
+          # - Cache expirado
+          # - Artifacts desnecessários
+          # - Dados temporários de sessão
+          echo "Limpando arquivos temporários..."
+          find . -name "*.pyc" -delete 2>/dev/null || true
+          find . -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+          find . -name ".pytest_cache" -type d -exec rm -rf {} + 2>/dev/null || true
+
+          echo "Limpeza concluída!"
+          echo ""
+          echo "Itens removidos:"
+          echo "  - Arquivos .pyc compilados"
+          echo "  - Pastas __pycache__"
+          echo "  - Cache do pytest"
+
+      - name: Verificar uso de disco pós-limpeza
+        run: |
+          echo ""
+          echo "=== USO DE DISCO ==="
+          df -h . 2>/dev/null || du -sh . 2>/dev/null || echo "Informação de disco indisponível"
+
+  # ============================================================================
+  # JOB 3 — HEALTH CHECK PERIÓDICO
+  # ============================================================================
+  health-check:
+    name: Health Check da Aplicação
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Verificar integridade do código
+        run: |
+          echo "Verificando integridade da aplicação..."
+
+          # Verifica se todos os módulos importam corretamente
+          python -c "
+          from src.app.calculadora import Calculadora
+          from src.app.main import app
+
+          # Testa operações básicas
+          calc = Calculadora()
+          assert calc.somar(2, 2) == 4, 'Erro na soma!'
+          assert calc.subtrair(5, 3) == 2, 'Erro na subtração!'
+          assert calc.multiplicar(3, 4) == 12, 'Erro na multiplicação!'
+          assert calc.dividir(10, 2) == 5.0, 'Erro na divisão!'
+
+          print('Todos os health checks passaram!')
+          print('Calculadora: OK')
+          print('Flask app: OK')
+          "
+
+      - name: Notificar resultado
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "Health Check: PASSOU - Sistema operacional"
+          else
+            echo "Health Check: FALHOU - Verificar logs imediatamente!"
+            echo "Normalmente aqui seria enviada uma notificação:"
+            echo "  - Email via SendGrid"
+            echo "  - Mensagem no Slack"
+            echo "  - Alerta no PagerDuty"
+          fi

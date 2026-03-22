@@ -1,0 +1,13 @@
+# =============================================================================
+# REQUIREMENTS.TXT — Dependências de Produção
+# =============================================================================
+# Este arquivo lista apenas as dependências necessárias para RODAR a aplicação.
+# NÃO inclui ferramentas de teste, lint ou desenvolvimento.
+#
+# Para instalar:
+#   pip install -r requirements.txt
+# =============================================================================
+
+# Flask — Microframework web para Python
+# Usado para criar a API REST da calculadora
+flask>=2.3.0,<4.0.0

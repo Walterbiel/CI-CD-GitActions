@@ -1,0 +1,98 @@
+# =============================================================================
+# WORKFLOW 01 — HELLO WORLD
+# =============================================================================
+# Este é o workflow mais simples possível.
+# Objetivo: entender a estrutura básica de um GitHub Actions workflow.
+#
+# CONCEITOS ENSINADOS:
+#   - O que é um workflow
+#   - O que é um trigger (gatilho)
+#   - O que é um job
+#   - O que é um step
+#   - Como usar o ubuntu como runner
+#   - Como executar comandos simples
+# =============================================================================
+
+# "name" define o nome do workflow que aparece na aba "Actions" do GitHub.
+name: 01 - Hello World
+
+# =============================================================================
+# TRIGGERS (GATILHOS)
+# Define QUANDO este workflow vai ser executado.
+# =============================================================================
+on:
+  # "push" significa: execute este workflow quando alguém fizer git push.
+  push:
+    # "branches" filtra para quais branches o push deve disparar o workflow.
+    branches:
+      - main        # Apenas pushs para a branch "main" vão ativar isso.
+      - develop     # Também ativa para a branch "develop".
+
+  # "pull_request" significa: execute quando um Pull Request for aberto,
+  # atualizado ou reaberto.
+  pull_request:
+    branches:
+      - main        # Apenas PRs com destino à branch "main".
+
+  # "workflow_dispatch" permite rodar o workflow MANUALMENTE pela interface
+  # do GitHub (botão "Run workflow" na aba Actions).
+  workflow_dispatch:
+
+# =============================================================================
+# JOBS
+# Um workflow pode ter um ou vários jobs.
+# Por padrão, os jobs rodam em PARALELO (ao mesmo tempo).
+# Para rodar em sequência, use "needs".
+# =============================================================================
+jobs:
+
+  # "hello-world" é o ID do job. Pode ser qualquer nome sem espaços.
+  hello-world:
+
+    # "runs-on" define em qual máquina (runner) o job vai executar.
+    # "ubuntu-latest" é a versão mais recente do Ubuntu disponível no GitHub.
+    # Outras opções: windows-latest, macos-latest
+    runs-on: ubuntu-latest
+
+    # ==========================================================================
+    # STEPS
+    # São as etapas executadas dentro do job, em ordem sequencial.
+    # Cada step usa "name" (opcional) e "run" ou "uses".
+    # ==========================================================================
+    steps:
+
+      # STEP 1 — Mensagem simples com echo
+      # "name" é o nome que aparece no log do GitHub.
+      - name: Exibir mensagem de boas-vindas
+        # "run" executa comandos shell diretamente na máquina runner.
+        run: echo "Olá, mundo! Este é meu primeiro GitHub Actions workflow!"
+
+      # STEP 2 — Múltiplos comandos em um step
+      # Use o caractere pipe "|" para escrever múltiplas linhas.
+      - name: Exibir informações do ambiente
+        run: |
+          echo "=============================================="
+          echo "  Informações do Runner (máquina virtual)    "
+          echo "=============================================="
+          echo "Sistema operacional: $(uname -a)"
+          echo "Usuário atual: $(whoami)"
+          echo "Diretório atual: $(pwd)"
+          echo "Data e hora: $(date)"
+          echo "=============================================="
+
+      # STEP 3 — Usando variáveis de ambiente do GitHub Actions
+      # O GitHub injeta automaticamente variáveis especiais em todo workflow.
+      # Elas ficam disponíveis via ${{ github.VARIAVEL }}
+      - name: Exibir variáveis automáticas do GitHub
+        run: |
+          echo "Branch atual:     ${{ github.ref_name }}"
+          echo "SHA do commit:    ${{ github.sha }}"
+          echo "Nome do repo:     ${{ github.repository }}"
+          echo "Evento que ativou: ${{ github.event_name }}"
+          echo "Quem fez o push:  ${{ github.actor }}"
+          echo "Run ID:           ${{ github.run_id }}"
+          echo "Run Number:       ${{ github.run_number }}"
+
+      # STEP 4 — Conclusão
+      - name: Workflow concluído com sucesso
+        run: echo "Parabéns! Você executou seu primeiro workflow com sucesso!"

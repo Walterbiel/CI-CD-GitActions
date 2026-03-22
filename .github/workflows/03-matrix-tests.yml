@@ -1,0 +1,169 @@
+# =============================================================================
+# WORKFLOW 03 — MATRIX TESTS (TESTES EM MATRIZ)
+# =============================================================================
+# A "strategy matrix" permite rodar o MESMO job múltiplas vezes com
+# configurações diferentes, em PARALELO.
+#
+# Casos de uso comuns:
+#   - Testar em múltiplas versões do Python (3.9, 3.10, 3.11, 3.12)
+#   - Testar em múltiplos sistemas operacionais (ubuntu, windows, macos)
+#   - Testar em múltiplas versões de dependências
+#   - Testar em combinações (OS x Python version)
+#
+# CONCEITOS ENSINADOS:
+#   - strategy.matrix
+#   - Combinações de matriz
+#   - exclude (excluir combinações específicas)
+#   - include (adicionar combinações extras)
+#   - fail-fast (comportamento em caso de falha)
+#   - max-parallel (limitar paralelismo)
+# =============================================================================
+
+name: 03 - Matrix Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+
+  # ============================================================================
+  # EXEMPLO 1 — MATRIZ SIMPLES: MÚLTIPLAS VERSÕES DO PYTHON
+  # ============================================================================
+  testes-multi-python:
+    name: Python ${{ matrix.python-version }} | ${{ matrix.os }}
+    # O nome do job usa variáveis da matriz para ficar identificável no painel.
+
+    runs-on: ${{ matrix.os }}
+    # O runner também vem da matriz — vai criar jobs para cada OS especificado.
+
+    # ==========================================================================
+    # STRATEGY — Define a estratégia de execução da matriz.
+    # ==========================================================================
+    strategy:
+
+      # "fail-fast: false" significa que se UM job da matriz falhar,
+      # os outros jobs CONTINUAM rodando (não são cancelados).
+      # Padrão é true (cancela tudo ao primeiro erro).
+      # Para testes de compatibilidade, false é melhor pois queremos
+      # ver TODOS os resultados, mesmo com falhas.
+      fail-fast: false
+
+      # "max-parallel" limita quantos jobs rodam ao mesmo tempo.
+      # Útil para não sobrecarregar runners ou evitar rate limits.
+      max-parallel: 6
+
+      # =======================================================================
+      # MATRIX — Define as variáveis e seus valores.
+      # O GitHub vai criar um job para CADA COMBINAÇÃO possível.
+      # =======================================================================
+      matrix:
+
+        # Lista de sistemas operacionais para testar.
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
+        # Lista de versões do Python para testar.
+        python-version:
+          - "3.9"
+          - "3.11"
+          - "3.12"
+
+        # Com 3 OS x 3 versões Python = 9 jobs rodando em paralelo!
+
+        # =====================================================================
+        # EXCLUDE — Remove combinações específicas da matriz.
+        # Útil quando uma combinação é desnecessária ou problemática.
+        # =====================================================================
+        exclude:
+          # Não precisamos testar Python 3.9 no Windows (pouca relevância).
+          - os: windows-latest
+            python-version: "3.9"
+          # macOS com Python 3.9 também pode ser pulado para economizar tempo.
+          - os: macos-latest
+            python-version: "3.9"
+
+        # =====================================================================
+        # INCLUDE — Adiciona combinações extras com variáveis adicionais.
+        # Pode adicionar uma combinação completamente nova ou adicionar
+        # variáveis extras para combinações existentes.
+        # =====================================================================
+        include:
+          # Adiciona uma combinação especial: Ubuntu com Python 3.10
+          # que não estava na matriz original.
+          - os: ubuntu-latest
+            python-version: "3.10"
+            # Podemos adicionar variáveis extras apenas para esta combinação:
+            experimental: true    # Marca como experimental
+            extra-flag: "--verbose"
+
+    steps:
+      - name: Fazer checkout do código
+        uses: actions/checkout@v4
+
+      # O "matrix.python-version" injeta o valor atual da iteração.
+      - name: Configurar Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Instalar dependências
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Exibir informações do ambiente de teste
+        run: |
+          echo "Sistema operacional: ${{ matrix.os }}"
+          echo "Versão do Python: ${{ matrix.python-version }}"
+          python --version
+          pip --version
+
+      - name: Executar testes
+        run: |
+          pytest tests/ -v --tb=short
+
+      # Step condicional — só executa se a combinação tiver "experimental: true"
+      - name: Executar testes extras (apenas combinações experimentais)
+        if: ${{ matrix.experimental == true }}
+        run: |
+          echo "Esta é uma combinação experimental! Rodando testes extras..."
+          pytest tests/ -v --tb=long --durations=10
+
+  # ============================================================================
+  # EXEMPLO 2 — MATRIZ DE SISTEMA OPERACIONAL APENAS
+  # Jobs mais simples quando não precisa testar versões de dependência.
+  # ============================================================================
+  compatibilidade-os:
+    name: Compatibilidade | ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar e testar
+        run: |
+          pip install -r requirements.txt
+          pip install pytest
+          pytest tests/test_calculadora.py -v
+
+      # Usando operador ternário do GitHub Actions para mensagem diferente por OS
+      - name: Resultado por sistema operacional
+        run: |
+          echo "Testes de compatibilidade OK para: ${{ matrix.os }}"

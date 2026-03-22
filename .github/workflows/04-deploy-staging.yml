@@ -1,0 +1,240 @@
+# =============================================================================
+# WORKFLOW 04 — DEPLOY PARA STAGING
+# =============================================================================
+# Este workflow faz o deploy automático para o ambiente de STAGING (homologação)
+# sempre que código é mergeado na branch "develop".
+#
+# O que é Staging?
+#   É um ambiente que replica o ambiente de produção. Permite validar
+#   o software em condições reais ANTES de ir para produção.
+#
+# Fluxo típico de deploy:
+#   develop → staging (automático) → produção (manual ou aprovado)
+#
+# CONCEITOS ENSINADOS:
+#   - Secrets (senhas e tokens seguros)
+#   - Environments (ambientes com proteção e secrets próprios)
+#   - Outputs entre steps (passar dados de um step para outro)
+#   - Outputs entre jobs (passar dados de um job para outro)
+#   - Condicionais avançadas
+#   - Simulação de deploy com scripts shell
+# =============================================================================
+
+name: 04 - Deploy Staging
+
+on:
+  push:
+    # Só ativa quando há push na branch "develop"
+    branches: [ develop ]
+
+  # Permite rodar manualmente pela UI do GitHub
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: "Forçar deploy mesmo sem alterações?"
+        required: false
+        default: "false"
+        type: boolean
+
+# =============================================================================
+# PERMISSIONS — Controle de permissões do GITHUB_TOKEN
+# Define o que o workflow pode fazer no repositório.
+# "contents: read" = pode ler o código (necessário para checkout)
+# "deployments: write" = pode criar deployments no GitHub
+# =============================================================================
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+
+  # ============================================================================
+  # JOB 1 — CI (VALIDAÇÃO ANTES DO DEPLOY)
+  # Antes de qualquer deploy, sempre valide o código.
+  # ============================================================================
+  ci:
+    name: Validar Código
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Executar testes
+        run: pytest tests/ -v --tb=short
+
+  # ============================================================================
+  # JOB 2 — BUILD
+  # Prepara o artefato que será deployado.
+  # ============================================================================
+  build:
+    name: Fazer Build
+    runs-on: ubuntu-latest
+    needs: ci   # Só build depois que CI passar
+
+    # ==========================================================================
+    # OUTPUTS — Permite que outros jobs usem dados produzidos por este job.
+    # O valor de "outputs" é definido nos steps usando $GITHUB_OUTPUT.
+    # ==========================================================================
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+      timestamp: ${{ steps.versao.outputs.timestamp }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # STEP — Gerar versão e timestamp
+      # "id" identifica o step para referenciar seus outputs depois.
+      - name: Gerar versão do build
+        id: versao
+        run: |
+          # Geramos uma versão baseada na data + número do run
+          VERSAO="1.0.${{ github.run_number }}"
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          # Salvamos nos outputs usando a sintaxe especial:
+          # echo "NOME_OUTPUT=VALOR" >> $GITHUB_OUTPUT
+          echo "versao=$VERSAO" >> $GITHUB_OUTPUT
+          echo "timestamp=$TIMESTAMP" >> $GITHUB_OUTPUT
+
+          echo "Versão gerada: $VERSAO"
+          echo "Timestamp: $TIMESTAMP"
+
+      - name: Preparar artefatos de deploy
+        run: |
+          mkdir -p dist
+          # Copia os arquivos da aplicação para a pasta dist/
+          cp -r src/ dist/
+          cp requirements.txt dist/
+
+          # Cria um arquivo de versão com metadados do build
+          cat > dist/version.json << EOF
+          {
+            "versao": "${{ steps.versao.outputs.versao }}",
+            "timestamp": "${{ steps.versao.outputs.timestamp }}",
+            "commit": "${{ github.sha }}",
+            "branch": "${{ github.ref_name }}",
+            "build_number": "${{ github.run_number }}"
+          }
+          EOF
+
+          echo "Conteúdo do dist/:"
+          ls -la dist/
+          echo ""
+          echo "Arquivo de versão:"
+          cat dist/version.json
+
+      # Salva o artefato para que o job de deploy possa usar
+      - name: Upload do artefato de build
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-staging-${{ github.run_number }}
+          path: dist/
+          retention-days: 7
+
+  # ============================================================================
+  # JOB 3 — DEPLOY PARA STAGING
+  # Faz o deploy do artefato construído no job anterior.
+  # ============================================================================
+  deploy-staging:
+    name: Deploy → Staging
+    runs-on: ubuntu-latest
+    needs: build
+
+    # ==========================================================================
+    # ENVIRONMENT — Associa este job a um "Environment" configurado no GitHub.
+    # Environments permitem:
+    #   - Definir secrets específicos para aquele ambiente
+    #   - Exigir aprovação manual antes do deploy
+    #   - Ver o histórico de deploys no GitHub
+    #
+    # Para configurar no GitHub:
+    #   Repositório → Settings → Environments → New environment
+    # ==========================================================================
+    environment:
+      name: staging
+      # "url" aparece como link na aba Actions após o deploy.
+      url: https://minha-app-staging.exemplo.com
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Baixa o artefato que foi feito o upload no job anterior
+      - name: Download do artefato de build
+        uses: actions/download-artifact@v4
+        with:
+          name: build-staging-${{ github.run_number }}
+          path: dist/
+
+      - name: Exibir versão que será deployada
+        run: |
+          echo "Versão do build: ${{ needs.build.outputs.versao }}"
+          echo "Timestamp: ${{ needs.build.outputs.timestamp }}"
+          cat dist/version.json
+
+      # STEP — Simular deploy
+      # Em um projeto real, aqui você colocaria os comandos reais como:
+      #   - aws s3 sync dist/ s3://meu-bucket/
+      #   - ssh usuario@servidor "cd /app && git pull"
+      #   - kubectl apply -f k8s/
+      #   - heroku container:push web
+      - name: Deploy para Staging
+        run: |
+          echo "============================================"
+          echo "  INICIANDO DEPLOY PARA STAGING             "
+          echo "============================================"
+          echo ""
+          echo "Versão: ${{ needs.build.outputs.versao }}"
+          echo "Ambiente: staging"
+          echo "Servidor: staging.exemplo.com"
+          echo ""
+
+          # Simulação de etapas de deploy
+          echo "1/4 Conectando ao servidor de staging..."
+          sleep 1
+          echo "2/4 Fazendo upload dos arquivos..."
+          sleep 1
+          echo "3/4 Reiniciando serviço..."
+          sleep 1
+          echo "4/4 Verificando health check..."
+          sleep 1
+
+          echo ""
+          echo "Deploy concluído com sucesso!"
+          echo "URL: https://minha-app-staging.exemplo.com"
+        env:
+          # Secrets são definidos em: Settings → Secrets and variables → Actions
+          # Aqui você usaria variáveis como:
+          # DEPLOY_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          # SERVER_URL: ${{ secrets.STAGING_SERVER_URL }}
+          # Por enquanto usamos um placeholder:
+          DEPLOY_ENV: staging
+
+      - name: Verificar health check pós-deploy
+        run: |
+          echo "Verificando se a aplicação está respondendo..."
+          echo "Em produção real, seria algo como:"
+          echo "  curl -f https://minha-app-staging.exemplo.com/health || exit 1"
+          echo ""
+          echo "Health check: OK ✓"
+
+      - name: Notificar sucesso do deploy
+        if: success()
+        run: |
+          echo "================================================"
+          echo "  DEPLOY PARA STAGING CONCLUÍDO COM SUCESSO!    "
+          echo "================================================"
+          echo "Versão deployada: ${{ needs.build.outputs.versao }}"
+          echo "Ambiente: Staging"
+          echo "Commit: ${{ github.sha }}"
+          echo "Por: ${{ github.actor }}"
+          echo "Em: ${{ needs.build.outputs.timestamp }}"

@@ -1,0 +1,259 @@
+# =============================================================================
+# WORKFLOW 07 — TRIGGER MANUAL COM INPUTS
+# =============================================================================
+# Este workflow demonstra como criar workflows que podem ser disparados
+# manualmente pela interface do GitHub com parâmetros personalizados.
+#
+# "workflow_dispatch" com "inputs" permite criar formulários na UI do GitHub
+# onde o usuário preenche campos antes de rodar o workflow.
+#
+# CASOS DE USO:
+#   - Deploy para um ambiente específico (staging/prod)
+#   - Executar testes de carga com parâmetros
+#   - Gerar relatório para um período específico
+#   - Executar migração de banco de dados
+#   - Provisionar recursos de infra
+#
+# CONCEITOS ENSINADOS:
+#   - workflow_dispatch com inputs
+#   - Tipos de inputs: string, boolean, choice, number, environment
+#   - Como acessar os valores dos inputs
+#   - Condicionais baseadas em inputs
+#   - Outputs de jobs para comunicação entre eles
+# =============================================================================
+
+name: 07 - Trigger Manual
+
+on:
+  workflow_dispatch:
+    # ==========================================================================
+    # INPUTS — Define os campos do formulário que aparecem na UI do GitHub.
+    # O usuário preenche esses campos ANTES de clicar em "Run workflow".
+    # ==========================================================================
+    inputs:
+
+      # INPUT 1 — String simples
+      ambiente:
+        description: "Para qual ambiente deseja fazer o deploy?"
+        required: true
+        # "default" define o valor padrão que aparece preenchido no formulário
+        default: "staging"
+        # "type: choice" cria um dropdown de opções
+        type: choice
+        options:
+          - staging
+          - producao
+          - homologacao
+
+      # INPUT 2 — Versão a ser deployada
+      versao:
+        description: "Versão para deploy (ex: 1.2.3)"
+        required: true
+        type: string
+        default: "latest"
+
+      # INPUT 3 — Boolean (checkbox)
+      executar_testes:
+        description: "Executar testes antes do deploy?"
+        required: false
+        type: boolean
+        default: true
+
+      # INPUT 4 — Modo de verbosidade
+      modo_verbose:
+        description: "Ativar logs detalhados?"
+        required: false
+        type: boolean
+        default: false
+
+      # INPUT 5 — Número de réplicas (número)
+      replicas:
+        description: "Número de réplicas para o deploy"
+        required: false
+        type: number
+        default: 1
+
+      # INPUT 6 — Nota do deploy
+      nota:
+        description: "Observação sobre este deploy (opcional)"
+        required: false
+        type: string
+
+jobs:
+
+  # ============================================================================
+  # JOB 1 — EXIBIR E VALIDAR PARÂMETROS
+  # ============================================================================
+  validar-parametros:
+    name: Validar Parâmetros
+    runs-on: ubuntu-latest
+
+    outputs:
+      ambiente: ${{ steps.params.outputs.ambiente }}
+      pode_prosseguir: ${{ steps.validacao.outputs.pode_prosseguir }}
+
+    steps:
+      - name: Exibir parâmetros recebidos
+        id: params
+        run: |
+          echo "============================================"
+          echo "  PARÂMETROS DO DEPLOY MANUAL               "
+          echo "============================================"
+          echo "Ambiente:          ${{ github.event.inputs.ambiente }}"
+          echo "Versão:            ${{ github.event.inputs.versao }}"
+          echo "Executar testes:   ${{ github.event.inputs.executar_testes }}"
+          echo "Modo verbose:      ${{ github.event.inputs.modo_verbose }}"
+          echo "Réplicas:          ${{ github.event.inputs.replicas }}"
+          echo "Nota:              ${{ github.event.inputs.nota }}"
+          echo "Disparado por:     ${{ github.actor }}"
+          echo "Data/Hora:         $(date '+%d/%m/%Y %H:%M UTC')"
+          echo "============================================"
+
+          # Salva como output para uso em outros jobs
+          echo "ambiente=${{ github.event.inputs.ambiente }}" >> $GITHUB_OUTPUT
+
+      - name: Validar parâmetros
+        id: validacao
+        run: |
+          AMBIENTE="${{ github.event.inputs.ambiente }}"
+          VERSAO="${{ github.event.inputs.versao }}"
+          REPLICAS="${{ github.event.inputs.replicas }}"
+          PODE_PROSSEGUIR="true"
+
+          # Validação do ambiente
+          if [[ "$AMBIENTE" != "staging" && "$AMBIENTE" != "producao" && "$AMBIENTE" != "homologacao" ]]; then
+            echo "ERRO: Ambiente '$AMBIENTE' inválido!"
+            PODE_PROSSEGUIR="false"
+          fi
+
+          # Validação das réplicas
+          if [[ $REPLICAS -lt 1 || $REPLICAS -gt 10 ]]; then
+            echo "ERRO: Número de réplicas deve ser entre 1 e 10"
+            PODE_PROSSEGUIR="false"
+          fi
+
+          echo "pode_prosseguir=$PODE_PROSSEGUIR" >> $GITHUB_OUTPUT
+
+          if [ "$PODE_PROSSEGUIR" == "true" ]; then
+            echo "Validação: PASSOU - Todos os parâmetros estão corretos"
+          else
+            echo "Validação: FALHOU - Verifique os parâmetros acima"
+            exit 1
+          fi
+
+  # ============================================================================
+  # JOB 2 — TESTES (CONDICIONAL)
+  # Só roda se o usuário escolheu "executar_testes: true"
+  # ============================================================================
+  testes:
+    name: Executar Testes
+    runs-on: ubuntu-latest
+    needs: validar-parametros
+
+    # Condição composta: só roda se a validação passou E o usuário pediu testes
+    if: |
+      needs.validar-parametros.outputs.pode_prosseguir == 'true' &&
+      github.event.inputs.executar_testes == 'true'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar e testar
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+          # Se modo verbose ativado, usa -v -s para mais detalhes
+          if [ "${{ github.event.inputs.modo_verbose }}" == "true" ]; then
+            pytest tests/ -v -s --tb=long
+          else
+            pytest tests/ --tb=short
+          fi
+
+  # ============================================================================
+  # JOB 3 — DEPLOY
+  # Roda após os testes (se executados) ou diretamente após validação
+  # ============================================================================
+  deploy:
+    name: Deploy → ${{ github.event.inputs.ambiente }}
+    runs-on: ubuntu-latest
+
+    # "needs" com lista: espera TODOS os jobs listados.
+    # Se "testes" for pulado (skipped), este job ainda roda normalmente.
+    needs: [ validar-parametros, testes ]
+
+    # Só roda se os testes passaram (ou foram pulados) e a validação OK
+    if: |
+      always() &&
+      needs.validar-parametros.result == 'success' &&
+      (needs.testes.result == 'success' || needs.testes.result == 'skipped')
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Iniciar deploy
+        run: |
+          AMBIENTE="${{ github.event.inputs.ambiente }}"
+          VERSAO="${{ github.event.inputs.versao }}"
+          REPLICAS="${{ github.event.inputs.replicas }}"
+
+          echo "============================================"
+          echo "  DEPLOY INICIADO                           "
+          echo "============================================"
+          echo "Ambiente:    $AMBIENTE"
+          echo "Versão:      $VERSAO"
+          echo "Réplicas:    $REPLICAS"
+          echo "============================================"
+
+      # Step que só roda em PRODUÇÃO
+      - name: Confirmação adicional para produção
+        if: github.event.inputs.ambiente == 'producao'
+        run: |
+          echo "ATENÇÃO: Deploy em PRODUÇÃO!"
+          echo "Executando verificações extras de segurança..."
+          echo "Backup automático sendo criado..."
+          sleep 2
+          echo "Backup criado: backup-$(date +%Y%m%d-%H%M%S).tar.gz"
+
+      # Step que só roda em STAGING
+      - name: Configuração específica de Staging
+        if: github.event.inputs.ambiente == 'staging'
+        run: |
+          echo "Configurando ambiente de staging..."
+          echo "Ativando dados de mock..."
+          echo "Desabilitando notificações de produção..."
+
+      - name: Executar deploy
+        run: |
+          AMBIENTE="${{ github.event.inputs.ambiente }}"
+          VERSAO="${{ github.event.inputs.versao }}"
+          REPLICAS="${{ github.event.inputs.replicas }}"
+
+          echo ""
+          echo "Deployando versão $VERSAO para $AMBIENTE..."
+          echo "Iniciando $REPLICAS réplica(s)..."
+          sleep 2
+          echo "Deploy concluído!"
+
+          if [ -n "${{ github.event.inputs.nota }}" ]; then
+            echo ""
+            echo "Observação registrada: ${{ github.event.inputs.nota }}"
+          fi
+
+      - name: Resumo do deploy
+        run: |
+          echo ""
+          echo "============================================"
+          echo "  DEPLOY CONCLUÍDO COM SUCESSO!             "
+          echo "============================================"
+          echo "Ambiente:    ${{ github.event.inputs.ambiente }}"
+          echo "Versão:      ${{ github.event.inputs.versao }}"
+          echo "Réplicas:    ${{ github.event.inputs.replicas }}"
+          echo "Executado por: ${{ github.actor }}"
+          echo "Data/Hora:   $(date '+%d/%m/%Y %H:%M UTC')"
+          echo "============================================"

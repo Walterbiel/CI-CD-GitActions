@@ -1,0 +1,30 @@
+# =============================================================================
+# REQUIREMENTS-DEV.TXT — Dependências de Desenvolvimento e Teste
+# =============================================================================
+# Este arquivo lista dependências usadas APENAS em desenvolvimento.
+# NÃO deve ir para produção — apenas para CI e ambiente local do dev.
+#
+# Para instalar:
+#   pip install -r requirements-dev.txt
+# =============================================================================
+
+# Inclui todas as dependências de produção
+-r requirements.txt
+
+# pytest — Framework de testes
+# Usado para rodar os testes unitários e de integração
+pytest>=7.4.0
+
+# pytest-cov — Plugin de cobertura de código para pytest
+# Gera relatórios mostrando quais linhas foram testadas
+pytest-cov>=4.1.0
+
+# flake8 — Linter: detecta erros de estilo e bugs potenciais
+flake8>=6.1.0
+
+# black — Formatador automático de código Python
+# Garante estilo consistente em todo o projeto
+black>=23.0.0
+
+# isort — Organiza e ordena imports automaticamente
+isort>=5.12.0

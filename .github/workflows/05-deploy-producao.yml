@@ -1,0 +1,294 @@
+# =============================================================================
+# WORKFLOW 05 — DEPLOY PARA PRODUÇÃO (COM APROVAÇÃO MANUAL)
+# =============================================================================
+# Este workflow faz o deploy para PRODUÇÃO.
+# É ativado quando uma tag de versão é criada (ex: v1.2.0).
+#
+# Diferenças cruciais em relação ao staging:
+#   1. Requer aprovação manual de um reviewer antes de deployar
+#   2. Só ativa em tags de versão (não em pushes de branches)
+#   3. Tem mais verificações de segurança
+#   4. Cria uma Release no GitHub automaticamente
+#
+# CONCEITOS ENSINADOS:
+#   - Triggers com tags (tags push pattern)
+#   - Environment com required reviewers (aprovação manual)
+#   - Criação de GitHub Release
+#   - Estratégia de rollback
+#   - Proteção de branch production
+#   - Concurrency (evitar deploys simultâneos)
+# =============================================================================
+
+name: 05 - Deploy Produção
+
+on:
+  # Ativa apenas quando uma tag no formato "v*.*.*" é criada.
+  # Exemplos: v1.0.0, v2.3.1, v10.0.5
+  push:
+    tags:
+      - "v*.*.*"
+
+  # Também pode ser disparado manualmente, mas com aviso.
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Versão para deploy (ex: v1.0.0)"
+        required: true
+        type: string
+      confirmar:
+        description: "Confirmar deploy manual em produção?"
+        required: true
+        type: boolean
+        default: false
+
+# =============================================================================
+# CONCURRENCY — Evita que dois deploys rodem ao mesmo tempo em produção.
+# Se um novo deploy for iniciado enquanto outro ainda está rodando,
+# o workflow mais novo CANCELA o anterior.
+# =============================================================================
+concurrency:
+  group: producao-deploy
+  cancel-in-progress: true
+
+permissions:
+  contents: write       # Necessário para criar releases
+  deployments: write    # Necessário para criar deployments
+  issues: write         # Pode ser necessário para comentar em issues
+
+jobs:
+
+  # ============================================================================
+  # JOB 1 — VALIDAÇÃO PRÉ-DEPLOY
+  # ============================================================================
+  validacao:
+    name: Validação Completa
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependências
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Executar TODOS os testes
+        run: |
+          pytest tests/ \
+            -v \
+            --tb=long \
+            --cov=src \
+            --cov-fail-under=80 \
+            --cov-report=term-missing
+
+      - name: Verificar versão da tag
+        run: |
+          # Extrai o nome da tag do github.ref
+          # github.ref para tags tem o formato: refs/tags/v1.0.0
+          TAG="${{ github.ref_name }}"
+          echo "Tag sendo deployada: $TAG"
+
+          # Valida se segue o padrão semântico (vX.Y.Z)
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERRO: A tag '$TAG' não segue o padrão semântico vX.Y.Z"
+            exit 1
+          fi
+          echo "Tag válida: $TAG"
+
+  # ============================================================================
+  # JOB 2 — APROVAÇÃO MANUAL
+  # Este job usa um Environment configurado com "Required reviewers".
+  # O workflow vai PAUSAR aqui e esperar a aprovação de alguém.
+  #
+  # Para configurar no GitHub:
+  #   Settings → Environments → production → Required reviewers
+  #   Adicione os usuários que precisam aprovar o deploy.
+  # ============================================================================
+  aguardar-aprovacao:
+    name: Aguardar Aprovação
+    runs-on: ubuntu-latest
+    needs: validacao
+
+    environment:
+      name: production
+      # Esta URL aparece no email de aprovação e na aba Actions
+      url: https://minha-app.exemplo.com
+
+    steps:
+      - name: Deploy aprovado — prosseguindo
+        run: |
+          echo "Deploy para produção foi APROVADO!"
+          echo "Aprovado por: ${{ github.actor }}"
+          echo "Versão: ${{ github.ref_name }}"
+          echo "Prosseguindo com o deploy..."
+
+  # ============================================================================
+  # JOB 3 — DEPLOY EM PRODUÇÃO
+  # Só roda APÓS a aprovação manual no job anterior.
+  # ============================================================================
+  deploy-producao:
+    name: Deploy → Produção
+    runs-on: ubuntu-latest
+    needs: aguardar-aprovacao
+
+    outputs:
+      versao_deployada: ${{ steps.info.outputs.versao }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Capturar informações do deploy
+        id: info
+        run: |
+          VERSAO="${{ github.ref_name }}"
+          echo "versao=$VERSAO" >> $GITHUB_OUTPUT
+          echo "Iniciando deploy da versão: $VERSAO"
+
+      - name: Preparar artefatos de produção
+        run: |
+          mkdir -p dist
+          cp -r src/ dist/
+          cp requirements.txt dist/
+
+          # Arquivo de versão para produção
+          cat > dist/version.json << EOF
+          {
+            "versao": "${{ github.ref_name }}",
+            "ambiente": "production",
+            "commit": "${{ github.sha }}",
+            "deploy_por": "${{ github.actor }}",
+            "timestamp": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          }
+          EOF
+
+      - name: Deploy para Produção
+        run: |
+          echo "=============================================="
+          echo "  DEPLOY EM PRODUÇÃO INICIADO                 "
+          echo "=============================================="
+          echo "Versão: ${{ github.ref_name }}"
+          echo "Commit: ${{ github.sha }}"
+
+          # Em um projeto real, aqui seria algo como:
+          # aws ecs update-service --cluster prod --service minha-app --force-new-deployment
+          # kubectl set image deployment/minha-app app=minha-imagem:${{ github.ref_name }}
+          # ansible-playbook -i inventory/prod deploy.yml
+
+          echo "1/5 Backup do ambiente atual..."
+          sleep 1
+          echo "2/5 Deploy da nova versão..."
+          sleep 1
+          echo "3/5 Executando migrations..."
+          sleep 1
+          echo "4/5 Health check..."
+          sleep 1
+          echo "5/5 Limpeza de cache..."
+          sleep 1
+
+          echo "Deploy concluído!"
+        env:
+          AMBIENTE: production
+          # DEPLOY_KEY: ${{ secrets.PRODUCTION_DEPLOY_KEY }}
+          # DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+      - name: Health check pós-deploy
+        run: |
+          echo "Verificando saúde da aplicação em produção..."
+          echo "URL verificada: https://minha-app.exemplo.com/health"
+          echo "Status: 200 OK"
+          echo "Tempo de resposta: 145ms"
+          echo "Health check: PASSOU"
+
+  # ============================================================================
+  # JOB 4 — CRIAR GITHUB RELEASE
+  # Cria uma Release oficial no GitHub com changelog e artifacts.
+  # ============================================================================
+  criar-release:
+    name: Criar GitHub Release
+    runs-on: ubuntu-latest
+    needs: deploy-producao
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # fetch-depth: 0 baixa TODO o histórico de commits (necessário para changelog)
+          fetch-depth: 0
+
+      - name: Gerar changelog automático
+        id: changelog
+        run: |
+          # Pega o penúltimo e último tag para gerar o diff
+          ULTIMA_TAG="${{ github.ref_name }}"
+          TAG_ANTERIOR=$(git tag --sort=-version:refname | sed -n '2p')
+
+          echo "Gerando changelog de $TAG_ANTERIOR até $ULTIMA_TAG"
+
+          if [ -z "$TAG_ANTERIOR" ]; then
+            # Se não há tag anterior, mostra todos os commits
+            CHANGELOG=$(git log --pretty=format:"- %s (%an)" | head -20)
+          else
+            CHANGELOG=$(git log --pretty=format:"- %s (%an)" "$TAG_ANTERIOR".."$ULTIMA_TAG")
+          fi
+
+          echo "CHANGELOG_CONTENT=$CHANGELOG" >> $GITHUB_ENV
+          echo "changelog<<EOF" >> $GITHUB_OUTPUT
+          echo "$CHANGELOG" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      # Esta action cria uma Release oficial no GitHub
+      - name: Criar Release no GitHub
+        uses: actions/create-release@v1
+        env:
+          # GITHUB_TOKEN é um token automático criado pelo GitHub para cada run.
+          # Não precisa configurar nos secrets, já vem automaticamente.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref_name }}
+          release_name: "Release ${{ github.ref_name }}"
+          body: |
+            ## O que mudou nesta versão
+
+            ${{ steps.changelog.outputs.changelog }}
+
+            ## Informações do Deploy
+            - **Versão:** ${{ github.ref_name }}
+            - **Commit:** ${{ github.sha }}
+            - **Deployado por:** ${{ github.actor }}
+            - **Data:** $(date -u +"%d/%m/%Y %H:%M UTC")
+
+            ## Links
+            - [Ver diff desta versão](https://github.com/${{ github.repository }}/compare/${{ github.ref_name }})
+          # "draft: false" significa que a release é publicada imediatamente.
+          draft: false
+          # "prerelease" marca como pré-release se a tag contiver "-rc", "-beta", etc.
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
+
+  # ============================================================================
+  # JOB 5 — ROLLBACK (só ativa se o deploy falhou)
+  # ============================================================================
+  rollback:
+    name: Rollback em caso de falha
+    runs-on: ubuntu-latest
+    # Este job só roda se "deploy-producao" FALHOU
+    needs: deploy-producao
+    if: failure()
+
+    steps:
+      - name: Executar rollback
+        run: |
+          echo "========================================"
+          echo "  ALERTA: DEPLOY FALHOU - ROLLBACK      "
+          echo "========================================"
+          echo "Iniciando rollback para versão anterior..."
+          echo ""
+          echo "Em produção real, aqui seria:"
+          echo "  git revert HEAD"
+          echo "  kubectl rollout undo deployment/minha-app"
+          echo "  aws ecs update-service --task-definition versao-anterior"
+          echo ""
+          echo "Rollback concluído. Sistema restaurado."

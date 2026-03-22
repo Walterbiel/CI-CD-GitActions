@@ -1,0 +1,169 @@
+# =============================================================================
+# WORKFLOW 08 — WORKFLOW REUTILIZÁVEL (REUSABLE WORKFLOW)
+# =============================================================================
+# Workflows reutilizáveis permitem definir um conjunto de steps uma única vez
+# e chamá-los a partir de outros workflows, como funções/módulos.
+#
+# BENEFÍCIOS:
+#   - Evita duplicação de código entre workflows
+#   - Centraliza a lógica de CI/CD
+#   - Facilita manutenção (alterar em um lugar afeta todos)
+#   - Promove padronização entre equipes
+#
+# COMO FUNCIONA:
+#   - Este arquivo é o workflow "chamado" (callee)
+#   - Outros workflows podem chamá-lo com "uses: ./.github/workflows/08-..."
+#   - Recebe inputs e secrets de quem o chama
+#   - Pode retornar outputs para quem o chama
+#
+# CONCEITOS ENSINADOS:
+#   - workflow_call trigger
+#   - inputs e secrets para workflows reutilizáveis
+#   - outputs de workflows reutilizáveis
+#   - Como chamar um workflow reutilizável
+# =============================================================================
+
+name: 08 - Workflow Reutilizável (Deploy Padrão)
+
+on:
+  # ==========================================================================
+  # workflow_call — Este é o trigger para workflows reutilizáveis.
+  # Ele NÃO aparece como opção manual na UI do GitHub.
+  # Só pode ser ativado por outros workflows.
+  # ==========================================================================
+  workflow_call:
+
+    # ========================================================================
+    # INPUTS — Parâmetros que outros workflows passam ao chamar este.
+    # Similar a parâmetros de uma função.
+    # ========================================================================
+    inputs:
+      ambiente:
+        description: "Ambiente de destino"
+        required: true
+        type: string    # Tipo: string, boolean, number
+
+      versao:
+        description: "Versão a ser deployada"
+        required: false
+        type: string
+        default: "latest"
+
+      executar_testes:
+        description: "Executar testes antes do deploy?"
+        required: false
+        type: boolean
+        default: true
+
+      python_version:
+        description: "Versão do Python"
+        required: false
+        type: string
+        default: "3.11"
+
+    # ========================================================================
+    # SECRETS — Segredos que precisam ser passados pelo workflow chamador.
+    # Diferente de inputs normais, estes são criptografados e não aparecem
+    # nos logs.
+    # ========================================================================
+    secrets:
+      DEPLOY_KEY:
+        description: "Chave SSH para deploy"
+        required: false
+      API_TOKEN:
+        description: "Token da API do ambiente de destino"
+        required: false
+
+    # ========================================================================
+    # OUTPUTS — Valores que este workflow retorna ao chamador.
+    # ========================================================================
+    outputs:
+      status_deploy:
+        description: "Status final do deploy"
+        value: ${{ jobs.deploy.outputs.status }}
+      url_deploy:
+        description: "URL da aplicação após o deploy"
+        value: ${{ jobs.deploy.outputs.url }}
+
+jobs:
+
+  # ============================================================================
+  # JOB — TESTES
+  # ============================================================================
+  testes:
+    name: Testes (${{ inputs.python_version }})
+    runs-on: ubuntu-latest
+    if: inputs.executar_testes == true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar Python ${{ inputs.python_version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+
+      - name: Instalar e executar testes
+        run: |
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+          pytest tests/ -v --tb=short
+
+  # ============================================================================
+  # JOB — DEPLOY
+  # ============================================================================
+  deploy:
+    name: Deploy → ${{ inputs.ambiente }}
+    runs-on: ubuntu-latest
+    needs: testes
+    if: always() && (needs.testes.result == 'success' || needs.testes.result == 'skipped')
+
+    outputs:
+      status: ${{ steps.resultado.outputs.status }}
+      url: ${{ steps.resultado.outputs.url }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Executar deploy para ${{ inputs.ambiente }}
+        run: |
+          echo "Deploy para: ${{ inputs.ambiente }}"
+          echo "Versão: ${{ inputs.versao }}"
+          echo "Python: ${{ inputs.python_version }}"
+
+          # Aqui usaria os secrets passados:
+          # echo "${{ secrets.DEPLOY_KEY }}" > /tmp/deploy_key
+          # ssh -i /tmp/deploy_key user@${{ inputs.ambiente }}.exemplo.com
+
+          echo "Deploy concluído!"
+
+      - name: Capturar resultado
+        id: resultado
+        run: |
+          echo "status=success" >> $GITHUB_OUTPUT
+          echo "url=https://${{ inputs.ambiente }}.exemplo.com" >> $GITHUB_OUTPUT
+
+# =============================================================================
+# COMO CHAMAR ESTE WORKFLOW EM OUTRO ARQUIVO:
+# =============================================================================
+#
+# jobs:
+#   deploy-staging:
+#     uses: ./.github/workflows/08-workflow-reutilizavel.yml
+#     with:
+#       ambiente: "staging"
+#       versao: "1.2.3"
+#       executar_testes: true
+#       python_version: "3.11"
+#     secrets:
+#       DEPLOY_KEY: ${{ secrets.STAGING_DEPLOY_KEY }}
+#       API_TOKEN: ${{ secrets.STAGING_API_TOKEN }}
+#
+#   usar-output:
+#     needs: deploy-staging
+#     runs-on: ubuntu-latest
+#     steps:
+#       - run: |
+#           echo "Status: ${{ needs.deploy-staging.outputs.status_deploy }}"
+#           echo "URL: ${{ needs.deploy-staging.outputs.url_deploy }}"
+# =============================================================================
